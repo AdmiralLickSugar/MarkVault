@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="admin-container">
+    <div class="admin-header">
+        <h1>用户管理</h1>
+        <span class="admin-badge">管理员</span>
+    </div>
+
+    {% if users %}
+    <div class="table-wrapper">
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>用户名</th>
+                    <th>角色</th>
+                    <th>下载权限</th>
+                    <th>注册时间</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for u in users %}
+                <tr>
+                    <td><strong>{{ u.username }}</strong></td>
+                    <td>
+                        {% if u.is_admin %}
+                        <span class="badge badge-admin">管理员</span>
+                        {% else %}
+                        <span class="badge badge-user">普通用户</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if u.can_download %}
+                        <span class="status-on">允许</span>
+                        {% else %}
+                        <span class="status-off">禁止</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ u.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                    <td>
+                        <div class="table-actions">
+                            <form method="post" action="/admin/users/{{ u.id }}/toggle-download" style="display:inline;">
+                                <button type="submit" class="btn btn-sm {% if u.can_download %}btn-warning{% else %}btn-success{% endif %}">
+                                    {% if u.can_download %}禁止下载{% else %}允许下载{% endif %}
+                                </button>
+                            </form>
+                            {% if u.id != user.id %}
+                            <form method="post" action="/admin/users/{{ u.id }}/toggle-admin" style="display:inline;">
+                                <button type="submit" class="btn btn-sm {% if u.is_admin %}btn-warning{% else %}btn-secondary{% endif %}">
+                                    {% if u.is_admin %}取消管理员{% else %}设为管理员{% endif %}
+                                </button>
+                            </form>
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p>暂无用户</p>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

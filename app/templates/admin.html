@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="admin-container">
+    <div class="admin-header">
+        <h1>应用管理</h1>
+        <span class="admin-badge">管理员</span>
+    </div>
+
+    {% if apps %}
+    <div class="table-wrapper">
+        <table class="admin-table">
+            <thead>
+                <tr>
+                    <th>图标</th>
+                    <th>应用名称</th>
+                    <th>平台</th>
+                    <th>分类</th>
+                    <th>版本管理</th>
+                    <th>上传者</th>
+                    <th>更新时间</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for app in apps %}
+                <tr>
+                    <td>
+                        <div class="table-icon">
+                            {% if app.icon_path.endswith('.svg') %}
+                            <img src="{{ app.icon_path }}" alt="" width="36" height="36" style="border-radius:8px;" class="app-icon" data-fallback="{{ app.name[0].upper() }}" data-color="{{ platform_color('') }}" data-app-id="{{ app.id }}">
+                            {% elif app.icon_path %}
+                            {% set first_plat = app_platforms(app)[0] if app_platforms(app) else '' %}
+                            <img src="{{ app.icon_path }}" alt="" width="36" height="36" style="border-radius:8px;" class="app-icon" data-fallback="{{ app.name[0].upper() }}" data-color="{{ platform_color(first_plat) }}" data-app-id="{{ app.id }}">
+                            {% else %}
+                            <div class="table-icon-placeholder">{{ app.name[0].upper() }}</div>
+                            {% endif %}
+                        </div>
+                    </td>
+                    <td><a href="/app/{{ app.id }}" class="table-link">{{ app.name }}</a></td>
+                    <td>{% for plat in app_platforms(app) %}<span class="badge badge-platform">{{ platform_icon(plat) }}{{ plat }}</span>{% endfor %}</td>
+                    <td><span class="badge badge-category">{{ app.category }}</span></td>
+                    <td>
+                        <button class="btn btn-sm btn-ghost" onclick="openVersionsModal({{ app.id }}, '{{ app.name|e }}')">{{ app.versions|length }} 个版本</button>
+                    </td>
+                    <td>{{ app.uploader.username if app.uploader else '-' }}</td>
+                    <td>{{ app.updated_at.strftime('%Y-%m-%d') }}</td>
+                    <td>
+                        <div class="table-actions">
+                            {% set edit_platform = app_platforms(app)[0] if app_platforms(app) else (app.platform.split(',')[0] if app.platform else '') %}
+                            <button class="btn btn-sm btn-ghost" data-id="{{ app.id }}" data-name="{{ app.name }}" data-desc="{{ app.description|replace('\n',' ')|replace('\r','') }}" data-platform="{{ edit_platform }}" data-category="{{ app.category }}" onclick="openEditModal(this)">编辑</button>
+                            <form method="post" action="/admin/apps/{{ app.id }}/delete" onsubmit="return confirm('确定要删除 {{ app.name|e }} 及其所有版本文件吗？此操作不可撤销。')" style="display:inline;">
+                                <button type="submit" class="btn btn-sm btn-danger">删除</button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <div class="empty-icon">📋</div>
+        <h3>还没有任何应用</h3>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Edit Modal -->
+<div class="modal-overlay" id="editModal" style="display:none;">
+    <div class="modal">
+        <div class="modal-header">
+            <h2>编辑应用信息</h2>
+            <button class="modal-close" onclick="closeEditModal()">&times;</button>
+        </div>
+        <form method="post" id="editForm" class="modal-form" enctype="multipart/form-data">
+            <div class="form-group">
+                <label for="editName">应用名称</label>
+                <input type="text" id="editName" name="name" class="form-input" required>
+            </div>
+            <div class="form-group">
+                <label for="editDesc">简介</label>
+                <textarea id="editDesc" name="description" class="form-textarea" rows="3"></textarea>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="editPlatform">平台</label>
+                    <select id="editPlatform" name="platform" class="form-input">
+                        <option value="">其他</option>
+                        <option value="Windows">Windows</option>
+                        <option value="macOS">macOS</option>
+                        <option value="Android">Android</option>
+                        <option value="iOS">iOS</option>
+                        <option value="Linux">Linux</option>
+                        <option value="跨平台">跨平台</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="editCategory">分类</label>
+                    <select id="editCategory" name="category" class="form-input">
+                        <option value="其他">其他</option>
+                        <option value="开发工具">开发工具</option>
+                        <option value="设计工具">设计工具</option>
+                        <option value="系统工具">系统工具</option>
+                        <option value="游戏">游戏</option>
+                        <option value="办公效率">办公效率</option>
+                        <option value="影音播放">影音播放</option>
+                        <option value="网络工具">网络工具</option>
+                        <option value="安全工具">安全工具</option>
+                        <option value="教育学习">教育学习</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="editIcon">自定义图标（可选，覆盖自动图标）</label>
+                <input type="file" id="editIcon" name="icon" accept="image/*" class="form-input">
+            </div>
+            <div class="form-group">
+                <label class="checkbox-label">
+                    <input type="checkbox" name="rescrape" value="true"> 重新刮削简介和图标（如果未上传自定义图标）
+                </label>
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">保存</button>
+        </form>
+    </div>
+</div>
+
+<!-- Versions Modal -->
+<div class="modal-overlay" id="versionsModal" style="display:none;">
+    <div class="modal modal-wide">
+        <div class="modal-header">
+            <h2 id="versionsModalTitle">版本管理</h2>
+            <button class="modal-close" onclick="closeVersionsModal()">&times;</button>
+        </div>
+        <div class="modal-body" id="versionsModalBody">
+            <p class="loading-text">加载中...</p>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function openEditModal(btn) {
+    document.getElementById('editForm').action = '/admin/apps/' + btn.dataset.id + '/edit';
+    document.getElementById('editName').value = btn.dataset.name;
+    document.getElementById('editDesc').value = btn.dataset.desc;
+    document.getElementById('editPlatform').value = btn.dataset.platform;
+    document.getElementById('editCategory').value = btn.dataset.category;
+    document.getElementById('editModal').style.display = 'flex';
+}
+function closeEditModal() {
+    document.getElementById('editModal').style.display = 'none';
+}
+document.getElementById('editModal').addEventListener('click', function(e) {
+    if (e.target === this) closeEditModal();
+});
+
+// ---- Version management modal ----
+function openVersionsModal(appId, appName) {
+    document.getElementById('versionsModalTitle').textContent = '版本管理 - ' + appName;
+    document.getElementById('versionsModalBody').innerHTML = '<p class="loading-text">加载中...</p>';
+    document.getElementById('versionsModal').style.display = 'flex';
+
+    fetch('/admin/apps/' + appId + '/versions')
+        .then(function(r) { return r.json(); })
+        .then(function(versions) {
+            if (!versions || versions.length === 0) {
+                document.getElementById('versionsModalBody').innerHTML = '<p class="no-version">该应用暂无版本</p>';
+                return;
+            }
+            var html = '<table class="version-mgmt-table"><thead><tr>';
+            html += '<th>平台</th><th>文件名</th><th>版本号</th><th>大小</th><th>上传时间</th><th>操作</th>';
+            html += '</tr></thead><tbody>';
+            for (var i = 0; i < versions.length; i++) {
+                var v = versions[i];
+                html += '<tr>';
+                html += '<td><span class="badge badge-platform">' + escHtml(v.platform) + '</span></td>';
+                html += '<td class="filename-cell" title="' + escHtml(v.file_name) + '">' + escHtml(v.file_name) + '</td>';
+                html += '<td><input type="text" class="form-input version-edit-input" id="verInput' + v.id + '" value="' + escHtml(v.version) + '"></td>';
+                html += '<td>' + formatSize(v.file_size) + '</td>';
+                html += '<td>' + v.uploaded_at + '</td>';
+                html += '<td><div class="table-actions">';
+                html += '<button class="btn btn-sm btn-primary" onclick="saveVersion(' + v.id + ')">保存</button>';
+                html += '<form method="post" action="/admin/versions/' + v.id + '/delete" onsubmit="return confirm(\'确定要删除版本 ' + escHtml(v.version) + '（' + escHtml(v.file_name) + '）吗？此操作不可撤销。\')" style="display:inline;margin-left:4px;">';
+                html += '<button type="submit" class="btn btn-sm btn-danger">删除</button>';
+                html += '</form>';
+                html += '</div></td>';
+                html += '</tr>';
+            }
+            html += '</tbody></table>';
+            document.getElementById('versionsModalBody').innerHTML = html;
+        })
+        .catch(function() {
+            document.getElementById('versionsModalBody').innerHTML = '<p class="upload-error">加载失败</p>';
+        });
+}
+
+function saveVersion(versionId) {
+    var input = document.getElementById('verInput' + versionId);
+    if (!input) return;
+    var newVer = input.value.trim() || 'unknown';
+    var form = document.createElement('form');
+    form.method = 'post';
+    form.action = '/admin/versions/' + versionId + '/edit';
+    var hidden = document.createElement('input');
+    hidden.type = 'hidden';
+    hidden.name = 'new_version';
+    hidden.value = newVer;
+    form.appendChild(hidden);
+    document.body.appendChild(form);
+    form.submit();
+}
+
+function closeVersionsModal() {
+    document.getElementById('versionsModal').style.display = 'none';
+}
+document.getElementById('versionsModal').addEventListener('click', function(e) {
+    if (e.target === this) closeVersionsModal();
+});
+
+function escHtml(s) {
+    if (!s) return '';
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function formatSize(bytes) {
+    if (bytes > 1073741824) return (bytes / 1073741824).toFixed(1) + ' GB';
+    if (bytes > 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
+    return (bytes / 1024).toFixed(1) + ' KB';
+}
+</script>
+{% endblock %}

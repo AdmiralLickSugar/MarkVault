@@ -1,0 +1,15 @@
+version: "3.8"
+
+services:
+  markvault:
+    build: .
+    container_name: markvault
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data
+    environment:
+      - SECRET_KEY=change-me-to-a-random-string
+      - DATA_DIR=/data
+      - UPLOAD_DIR=/data/uploads
+    restart: unless-stopped

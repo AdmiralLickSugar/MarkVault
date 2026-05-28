@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MarkVault - 软件包收藏馆</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%234F46E5'/><text x='16' y='22' text-anchor='middle' font-family='Arial' font-size='18' font-weight='bold' fill='white'>M</text></svg>">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-inner">
+            <a href="/" class="nav-brand">
+                <span class="brand-icon">M</span>
+                MarkVault
+            </a>
+            <div class="nav-links">
+                {% if user %}
+                <a href="/upload" class="nav-link nav-upload-btn">上传</a>
+                <div class="nav-user-menu">
+                    <button class="nav-user-btn" onclick="toggleUserMenu(event)">
+                        {{ user.username }}
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="user-dropdown" id="userDropdown">
+                        {% if user.is_admin %}
+                        <a href="/admin/apps" class="dropdown-item">应用管理</a>
+                        <a href="/admin/users" class="dropdown-item">用户管理</a>
+                        <div class="dropdown-divider"></div>
+                        {% endif %}
+                        <a href="/settings" class="dropdown-item">账号设置</a>
+                        <a href="/auth/logout" class="dropdown-item">退出登录</a>
+                    </div>
+                </div>
+                {% else %}
+                <a href="/auth/login" class="nav-link">登录</a>
+                <a href="/auth/register" class="nav-link nav-register-btn">注册</a>
+                {% endif %}
+            </div>
+        </div>
+    </nav>
+
+    {% if error %}
+    <div class="flash flash-error">{{ error }}</div>
+    {% endif %}
+    {% if success %}
+    <div class="flash flash-success">{{ success }}</div>
+    {% endif %}
+    {% if flashes %}
+    {% for msg in flashes %}
+    <div class="flash flash-{{ msg.category }}">{{ msg.message }}</div>
+    {% endfor %}
+    {% endif %}
+
+    <main class="main-content">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer">
+        <p>MarkVault — 个人软件包收藏馆</p>
+    </footer>
+
+    <script src="/static/js/main.js"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

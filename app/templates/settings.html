@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="form-container">
+    <h1 class="form-title">账号设置</h1>
+    <p class="form-subtitle">修改用户名或密码</p>
+
+    <form method="post" class="settings-form">
+        <div class="form-group">
+            <label for="new_username">新用户名</label>
+            <input type="text" id="new_username" name="new_username" class="form-input"
+                   placeholder="{{ user.username }}" value="{{ user.username }}">
+            <span class="form-hint">留空则不修改</span>
+        </div>
+
+        <div class="form-group">
+            <label for="new_password">新密码</label>
+            <input type="password" id="new_password" name="new_password" class="form-input"
+                   placeholder="留空则不修改">
+            <span class="form-hint">至少4位，留空则不修改</span>
+        </div>
+
+        <div class="settings-divider">
+            <span>请输入当前密码以确认修改</span>
+        </div>
+
+        <div class="form-group">
+            <label for="current_password">当前密码 <span class="required">*</span></label>
+            <input type="password" id="current_password" name="current_password" class="form-input"
+                   placeholder="输入当前密码" required>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block btn-lg">保存修改</button>
+    </form>
+</div>
+{% endblock %}

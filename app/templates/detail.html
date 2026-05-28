@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="detail-container">
+    <a href="/" class="back-link">&larr; 返回列表</a>
+
+    <div class="detail-header">
+        <div class="detail-icon">
+            {% if app.icon_path.endswith('.svg') %}
+            <img src="{{ app.icon_path }}" alt="{{ app.name }}" class="detail-icon-img app-icon" data-fallback="{{ app.name[0].upper() }}" data-color="{{ platform_color('') }}" data-app-id="{{ app.id }}">
+            {% elif app.icon_path %}
+            {% set first_plat = app_platforms(app)[0] if app_platforms(app) else '' %}
+            <img src="{{ app.icon_path }}" alt="{{ app.name }}" class="detail-icon-img app-icon" data-fallback="{{ app.name[0].upper() }}" data-color="{{ platform_color(first_plat) }}" data-app-id="{{ app.id }}">
+            {% else %}
+            <div class="detail-icon-placeholder">{{ app.name[0].upper() }}</div>
+            {% endif %}
+        </div>
+        <div class="detail-info">
+            <h1 class="detail-name">{{ app.name }}</h1>
+            <div class="detail-tags">
+                {% for plat in app_platforms(app) %}<span class="badge badge-platform">{{ platform_icon(plat) }}{{ plat }}</span>{% endfor %}
+                <span class="badge badge-category">{{ app.category }}</span>
+            </div>
+            {% if app.description %}
+            <p class="detail-desc">{{ app.description }}</p>
+            {% endif %}
+
+            <div class="detail-actions">
+                {% if platform_versions %}
+                <div class="platform-buttons">
+                    {% for pname, pv in platform_versions.items() %}
+                    <a href="/app/{{ app.id }}/download/{{ pv.id }}" class="btn btn-platform-download" {% if user and not user.can_download %}disabled{% endif %}>
+                        <span class="platform-btn-icon">{{ platform_icon(pname, 28) }}</span>
+                        <span class="platform-btn-text">
+                            下载 {{ pname }} 版
+                            {% if pv.version != 'unknown' %}<small>{{ pv.version }}</small>{% endif %}
+                        </span>
+                        <span class="platform-btn-size">{{ "%.0f"|format(pv.file_size / 1048576) if pv.file_size > 1048576 else "%.0f"|format(pv.file_size / 1024) }}{{ "MB" if pv.file_size > 1048576 else "KB" }}</span>
+                    </a>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p class="no-version">暂无下载版本</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    {% if user and user.is_admin %}
+    <div class="detail-admin-bar">
+        <span class="detail-admin-hint">管理员操作</span>
+        <a href="/admin/apps" class="btn btn-sm btn-warning">应用管理</a>
+    </div>
+    {% endif %}
+
+    <div class="detail-section">
+        <h2>版本历史</h2>
+        {% if version_groups %}
+        <div class="version-platform-tabs">
+            {% for pname, vlist in version_groups %}
+            <button class="vp-tab{% if loop.first %} active{% endif %}" onclick="switchPlatformTab({{ loop.index0 }})">{{ platform_icon(pname) }}{{ pname }}</button>
+            {% endfor %}
+        </div>
+        {% for pname, vlist in version_groups %}
+        <div class="vp-panel{% if loop.first %} active{% endif %}" id="vp-panel-{{ loop.index0 }}">
+            <table class="version-table">
+                <thead>
+                    <tr>
+                        <th>版本号</th>
+                        <th>文件名</th>
+                        <th>大小</th>
+                        <th>上传时间</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for v in vlist %}
+                    <tr>
+                        <td>
+                            <span class="version-tag">{{ v.version }}</span>
+                            {% if loop.first and vlist|length > 1 %}
+                            <span class="version-latest-tag">Latest</span>
+                            {% endif %}
+                        </td>
+                        <td class="filename-cell">{{ v.file_name }}</td>
+                        <td>{{ "%.1f"|format(v.file_size / 1048576) if v.file_size > 1048576 else "%.1f"|format(v.file_size / 1024) }}{{ " MB" if v.file_size > 1048576 else " KB" }}</td>
+                        <td>{{ v.uploaded_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                        <td>
+                            <a href="/app/{{ app.id }}/download/{{ v.id }}" class="btn btn-sm btn-primary" {% if user and not user.can_download %}disabled{% endif %}>下载</a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endfor %}
+        {% else %}
+        <p class="no-version">暂无可下载的版本</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function switchPlatformTab(idx) {
+    document.querySelectorAll('.vp-tab').forEach(function(t){ t.classList.remove('active'); });
+    document.querySelectorAll('.vp-panel').forEach(function(p){ p.classList.remove('active'); });
+    var tabs = document.querySelectorAll('.vp-tab');
+    if (tabs[idx]) tabs[idx].classList.add('active');
+    var panel = document.getElementById('vp-panel-' + idx);
+    if (panel) panel.classList.add('active');
+}
+</script>
+{% endblock %}

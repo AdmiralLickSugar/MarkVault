@@ -1,0 +1,436 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="form-container">
+    <a href="/" class="back-link">&larr; 返回列表</a>
+    <h1 class="form-title">上传软件包</h1>
+    <p class="form-subtitle">填写应用名称，系统将自动识别平台、分类并尝试提取图标和简介</p>
+
+    <div class="batch-toggle-bar">
+        <button type="button" id="batchToggle" class="btn btn-secondary btn-sm" onclick="toggleBatchMode()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            批量上传
+        </button>
+        <span class="batch-hint" id="batchHint" style="display:none;">每个应用可添加多个版本文件，点击"添加新应用"增加更多应用</span>
+    </div>
+
+    <!-- ===== Single-file mode ===== -->
+    <div id="singleMode">
+        <form method="post" enctype="multipart/form-data" class="upload-form" id="singleForm" onsubmit="return handleSingleUpload(this)">
+            <div class="form-group">
+                <label for="name">应用名称 <span class="required">*</span></label>
+                <div class="autocomplete-wrapper">
+                    <input type="text" id="name" name="name" class="form-input" placeholder="例如：Visual Studio Code"
+                           autocomplete="off" oninput="handleNameInput(this.value)" onfocus="handleNameInput(this.value)">
+                    <div class="autocomplete-dropdown" id="nameSuggestions"></div>
+                </div>
+                <span class="form-hint">必填，输入时会自动提示已上传过的应用</span>
+            </div>
+            <div class="form-group">
+                <label for="version">版本号</label>
+                <input type="text" id="version" name="version" class="form-input" placeholder="例如：2.1.0（留空则标记为 unknown）">
+            </div>
+            <div class="form-group">
+                <label for="description">应用简介</label>
+                <textarea id="description" name="description" class="form-textarea" rows="3" placeholder="留空则自动从网络获取简介"></textarea>
+                <span class="form-hint">可选，留空将自动获取</span>
+            </div>
+            <div class="form-group">
+                <label for="file">选择文件 <span class="required">*</span></label>
+                <div class="file-upload-area" id="fileUploadArea">
+                    <input type="file" id="file" name="file" class="file-input" required onchange="updateFileLabel(this)">
+                    <div class="file-upload-hint" id="fileHint">
+                        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+                        <p>点击选择文件或拖拽到此处</p>
+                        <p class="file-hint-sub">支持所有文件类型（exe / dmg / apk / ipa / zip / rar / 7z 等）</p>
+                    </div>
+                    <div class="file-selected" id="fileSelected" style="display:none;">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                        <span id="fileName"></span>
+                        <span id="fileSize"></span>
+                    </div>
+                </div>
+            </div>
+            <div class="upload-progress" id="uploadProgress" style="display:none;">
+                <div class="progress-bar-track">
+                    <div class="progress-bar-fill" id="progressFill"></div>
+                </div>
+                <span class="progress-text" id="progressText">上传中...</span>
+            </div>
+            <div id="uploadError" class="upload-error" style="display:none;"></div>
+            <button type="submit" class="btn btn-primary btn-block btn-lg" id="submitBtn">开始上传</button>
+        </form>
+    </div>
+
+    <!-- ===== Batch mode ===== -->
+    <div id="batchMode" style="display:none;">
+        <div id="batchAppList"></div>
+        <button type="button" class="btn btn-secondary btn-block" id="addAppBtn" onclick="addBatchApp()" style="margin-bottom:16px;">
+            + 添加新应用
+        </button>
+        <div class="batch-progress-list" id="batchProgressList" style="display:none;"></div>
+        <div id="batchError" class="upload-error" style="display:none;"></div>
+        <button type="button" class="btn btn-primary btn-block btn-lg" id="batchSubmitBtn" onclick="handleBatchUpload()">开始上传全部</button>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var isBatchMode = false;
+var batchApps = [];    // [{name:'', desc:'', files:[{file:File, platform:'', version:''}]}]
+var appCounter = 0;
+
+function getPlatformClass(ext) {
+    var map = {
+        'exe':'Windows','msi':'Windows',
+        'dmg':'macOS','pkg':'macOS','app':'macOS',
+        'apk':'Android','aab':'Android',
+        'ipa':'iOS',
+        'deb':'Linux','rpm':'Linux','appimage':'Linux','AppImage':'Linux',
+        'flatpak':'Linux','snap':'Linux'
+    };
+    ext = ext.toLowerCase().replace('.','');
+    return map[ext] || '其他';
+}
+
+// ---- Batch mode toggle ----
+function toggleBatchMode() {
+    isBatchMode = !isBatchMode;
+    document.getElementById('singleMode').style.display = isBatchMode ? 'none' : 'block';
+    document.getElementById('batchMode').style.display = isBatchMode ? 'block' : 'none';
+    document.getElementById('batchHint').style.display = isBatchMode ? 'inline' : 'none';
+    var btn = document.getElementById('batchToggle');
+    if (isBatchMode) {
+        btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg> 退出批量模式';
+        btn.classList.add('btn-warning');
+        btn.classList.remove('btn-secondary');
+        if (batchApps.length === 0) addBatchApp();
+        renderBatchApps();
+    } else {
+        btn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> 批量上传';
+        btn.classList.remove('btn-warning');
+        btn.classList.add('btn-secondary');
+    }
+}
+
+// ---- Batch app management ----
+function addBatchApp() {
+    batchApps.push({name:'', desc:'', files:[]});
+    renderBatchApps();
+}
+
+function removeBatchApp(index) {
+    batchApps.splice(index, 1);
+    renderBatchApps();
+}
+
+function addFileToApp(appIndex) {
+    var input = document.getElementById('fileInput_' + appIndex);
+    if (!input || !input.files || input.files.length === 0) return;
+    var app = batchApps[appIndex];
+    for (var i = 0; i < input.files.length; i++) {
+        var f = input.files[i];
+        var ext = f.name.split('.').pop();
+        app.files.push({file: f, platform: getPlatformClass(ext), version: ''});
+    }
+    input.value = '';
+    renderBatchApps();
+}
+
+function removeFileFromApp(appIndex, fileIndex) {
+    batchApps[appIndex].files.splice(fileIndex, 1);
+    renderBatchApps();
+}
+
+function updateAppName(appIndex, value) {
+    batchApps[appIndex].name = value;
+}
+
+function updateAppDesc(appIndex, value) {
+    batchApps[appIndex].desc = value;
+}
+
+function updateFileVersion(appIndex, fileIndex, value) {
+    batchApps[appIndex].files[fileIndex].version = value;
+}
+
+// ---- Render batch UI ----
+function renderBatchApps() {
+    var html = '';
+    for (var i = 0; i < batchApps.length; i++) {
+        var app = batchApps[i];
+        html += '<div class="batch-app-card">';
+        html += '<div class="batch-app-header">';
+        html += '<span class="batch-app-num">应用 ' + (i+1) + '</span>';
+        if (batchApps.length > 1) {
+            html += '<button type="button" class="btn btn-sm btn-danger" onclick="removeBatchApp(' + i + ')">移除此应用</button>';
+        }
+        html += '</div>';
+
+        // App name
+        html += '<div class="form-group">';
+        html += '<label>应用名称 <span class="required">*</span></label>';
+        html += '<input type="text" class="form-input batch-app-name" placeholder="例如：Visual Studio Code" value="' + escHtml(app.name) + '" oninput="updateAppName(' + i + ', this.value)">';
+        html += '</div>';
+
+        // App description (optional)
+        html += '<div class="form-group">';
+        html += '<label>应用简介（可选）</label>';
+        html += '<textarea class="form-textarea" rows="2" placeholder="留空自动获取" oninput="updateAppDesc(' + i + ', this.value)">' + escHtml(app.desc) + '</textarea>';
+        html += '</div>';
+
+        // File list for this app
+        html += '<div class="batch-files-section">';
+        html += '<label>版本文件</label>';
+        if (app.files.length > 0) {
+            html += '<div class="batch-file-list">';
+            for (var j = 0; j < app.files.length; j++) {
+                var bf = app.files[j];
+                html += '<div class="batch-file-row">';
+                html += '<span class="batch-file-name" title="' + escHtml(bf.file.name) + '">' + escHtml(bf.file.name) + '</span>';
+                html += '<span class="badge badge-platform">' + bf.platform + '</span>';
+                html += '<span class="batch-file-size">' + formatSize(bf.file.size) + '</span>';
+                html += '<input type="text" class="form-input batch-ver-input" placeholder="版本号（可选）" value="' + escHtml(bf.version) + '" oninput="updateFileVersion(' + i + ',' + j + ', this.value)">';
+                html += '<button type="button" class="btn btn-sm btn-ghost" onclick="removeFileFromApp(' + i + ',' + j + ')" style="color:var(--danger);">&times;</button>';
+                html += '</div>';
+            }
+            html += '</div>';
+        } else {
+            html += '<p class="no-version">尚未添加文件</p>';
+        }
+        // File input for adding to this app
+        html += '<div class="batch-file-add">';
+        html += '<input type="file" id="fileInput_' + i + '" class="form-input" multiple onchange="addFileToApp(' + i + ')" style="font-size:13px;">';
+        html += '<span class="form-hint">选择文件后自动添加到上方列表</span>';
+        html += '</div>';
+
+        html += '</div>'; // batch-files-section
+        html += '</div>'; // batch-app-card
+    }
+    document.getElementById('batchAppList').innerHTML = html;
+    updateBatchSubmitBtn();
+}
+
+function escHtml(s) {
+    if (!s) return '';
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function updateBatchSubmitBtn() {
+    var totalFiles = 0;
+    for (var i = 0; i < batchApps.length; i++) {
+        totalFiles += batchApps[i].files.length;
+    }
+    var btn = document.getElementById('batchSubmitBtn');
+    if (totalFiles === 0) {
+        btn.disabled = true;
+        btn.textContent = '请添加文件';
+    } else {
+        btn.disabled = false;
+        btn.textContent = '开始上传全部（' + batchApps.length + '个应用, ' + totalFiles + '个文件）';
+    }
+}
+
+// ---- Batch upload logic ----
+function handleBatchUpload() {
+    // Validate
+    for (var i = 0; i < batchApps.length; i++) {
+        if (!batchApps[i].name.trim()) {
+            document.getElementById('batchError').textContent = '请为应用 ' + (i+1) + ' 填写名称';
+            document.getElementById('batchError').style.display = 'block';
+            return;
+        }
+        if (batchApps[i].files.length === 0) {
+            document.getElementById('batchError').textContent = '应用「' + batchApps[i].name + '」没有添加文件';
+            document.getElementById('batchError').style.display = 'block';
+            return;
+        }
+    }
+
+    document.getElementById('batchError').style.display = 'none';
+    document.getElementById('batchSubmitBtn').disabled = true;
+
+    // Build flat upload queue
+    var queue = [];
+    for (var i = 0; i < batchApps.length; i++) {
+        var app = batchApps[i];
+        for (var j = 0; j < app.files.length; j++) {
+            queue.push({
+                appName: app.name.trim(),
+                desc: app.desc.trim(),
+                file: app.files[j].file,
+                version: app.files[j].version,
+                label: '[' + app.name.trim() + '] ' + app.files[j].file.name
+            });
+        }
+    }
+
+    // Progress UI
+    var html = '';
+    for (var k = 0; k < queue.length; k++) {
+        html += '<div class="batch-progress-row" id="bpRow' + k + '">';
+        html += '<span class="bp-name">' + escHtml(queue[k].label) + '</span>';
+        html += '<div class="bp-progress-track"><div class="bp-progress-fill" id="bpFill' + k + '"></div></div>';
+        html += '<span class="bp-percent" id="bpPct' + k + '">0%</span>';
+        html += '<span class="bp-status" id="bpStatus' + k + '">等待中</span>';
+        html += '</div>';
+    }
+    document.getElementById('batchProgressList').innerHTML = html;
+    document.getElementById('batchProgressList').style.display = 'block';
+
+    var lastRedirect = null;
+
+    function uploadNext(index) {
+        if (index >= queue.length) {
+            document.getElementById('batchSubmitBtn').disabled = false;
+            updateBatchSubmitBtn();
+            if (lastRedirect) window.location.href = lastRedirect;
+            return;
+        }
+        var item = queue[index];
+        var statusEl = document.getElementById('bpStatus' + index);
+        var fillEl = document.getElementById('bpFill' + index);
+        var pctEl = document.getElementById('bpPct' + index);
+        statusEl.textContent = '上传中...';
+        statusEl.className = 'bp-status uploading';
+
+        var fd = new FormData();
+        fd.append('file', item.file);
+        fd.append('name', item.appName);
+        fd.append('version', item.version);
+        fd.append('description', item.desc);
+
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', '/upload', true);
+        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+
+        xhr.upload.onprogress = function(e) {
+            if (e.lengthComputable) {
+                var pct = Math.round(e.loaded / e.total * 100);
+                fillEl.style.width = pct + '%';
+                pctEl.textContent = pct + '%';
+            }
+        };
+
+        xhr.onload = function() {
+            if (xhr.status === 200) {
+                try {
+                    var data = JSON.parse(xhr.responseText);
+                    if (data.redirect) {
+                        lastRedirect = data.redirect;
+                        fillEl.style.width = '100%';
+                        pctEl.textContent = '100%';
+                        statusEl.textContent = '完成';
+                        statusEl.className = 'bp-status done';
+                    } else {
+                        statusEl.textContent = '异常';
+                        statusEl.className = 'bp-status failed';
+                    }
+                } catch(e) {
+                    statusEl.textContent = '失败';
+                    statusEl.className = 'bp-status failed';
+                }
+            } else {
+                statusEl.textContent = '失败 (' + xhr.status + ')';
+                statusEl.className = 'bp-status failed';
+            }
+            uploadNext(index + 1);
+        };
+        xhr.onerror = function() {
+            statusEl.textContent = '网络错误';
+            statusEl.className = 'bp-status failed';
+            uploadNext(index + 1);
+        };
+        xhr.send(fd);
+    }
+
+    uploadNext(0);
+}
+
+// ---- Single upload logic (unchanged) ----
+function handleSingleUpload(form) {
+    var fileInput = form.querySelector('input[type="file"]');
+    var file = fileInput.files[0];
+    if (!file) return false;
+
+    var progressDiv = document.getElementById('uploadProgress');
+    var progressFill = document.getElementById('progressFill');
+    var progressText = document.getElementById('progressText');
+    var errorDiv = document.getElementById('uploadError');
+    var submitBtn = document.getElementById('submitBtn');
+
+    progressDiv.style.display = 'block';
+    errorDiv.style.display = 'none';
+    submitBtn.disabled = true;
+    submitBtn.textContent = '上传中...';
+
+    var formData = new FormData(form);
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', '/upload', true);
+    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+
+    xhr.upload.onprogress = function(e) {
+        if (e.lengthComputable) {
+            var pct = Math.round(e.loaded / e.total * 100);
+            progressFill.style.width = pct + '%';
+            progressText.textContent = '上传中... ' + pct + '% (' +
+                formatSize(e.loaded) + ' / ' + formatSize(e.total) + ')';
+        } else {
+            progressFill.style.width = '50%';
+            progressText.textContent = '上传中... ' + formatSize(e.loaded);
+        }
+    };
+
+    xhr.onload = function() {
+        if (xhr.status === 200) {
+            try {
+                var data = JSON.parse(xhr.responseText);
+                if (data.redirect) {
+                    progressText.textContent = '上传完成，正在跳转...';
+                    progressFill.style.width = '100%';
+                    window.location.href = data.redirect;
+                    return;
+                }
+            } catch(e) {}
+        }
+        progressDiv.style.display = 'none';
+        submitBtn.disabled = false;
+        submitBtn.textContent = '开始上传';
+        try {
+            var err = JSON.parse(xhr.responseText);
+            errorDiv.textContent = err.error || '上传失败，请重试';
+        } catch(e) {
+            errorDiv.textContent = '上传失败，服务器错误，请重试';
+        }
+        errorDiv.style.display = 'block';
+    };
+
+    xhr.onerror = function() {
+        progressDiv.style.display = 'none';
+        submitBtn.disabled = false;
+        submitBtn.textContent = '开始上传';
+        errorDiv.textContent = '网络错误，上传失败';
+        errorDiv.style.display = 'block';
+    };
+
+    xhr.send(formData);
+    return false;
+}
+
+function updateFileLabel(input) {
+    var file = input.files[0];
+    if (file) {
+        document.getElementById('fileHint').style.display = 'none';
+        document.getElementById('fileSelected').style.display = 'flex';
+        document.getElementById('fileName').textContent = file.name;
+        document.getElementById('fileSize').textContent = formatSize(file.size);
+    }
+}
+
+function formatSize(bytes) {
+    if (bytes > 1073741824) return (bytes / 1073741824).toFixed(1) + ' GB';
+    if (bytes > 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
+    return (bytes / 1024).toFixed(1) + ' KB';
+}
+</script>
+{% endblock %}
