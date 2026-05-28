@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.git/
+.claude/
+data/
+.DS_Store
+*.md
+LICENSE
+docker-compose.yml

@@ -475,6 +475,11 @@ a:hover { color: var(--primary-hover); }
     font-size: 12px;
     color: var(--text-light);
 }
+.form-hint-optional {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-weight: 400;
+}
 .form-row {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -567,9 +572,37 @@ a:hover { color: var(--primary-hover); }
 .detail-desc {
     color: var(--text-muted);
     font-size: 15px;
-    line-height: 1.7;
-    margin-bottom: 20px;
+    line-height: 1.8;
+    margin-bottom: 8px;
+    white-space: pre-line;
+    overflow-wrap: break-word;
 }
+.detail-desc.desc-collapsed {
+    max-height: 280px;
+    overflow: hidden;
+    position: relative;
+}
+.detail-desc.desc-collapsed::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 60px;
+    background: linear-gradient(transparent, var(--bg-card));
+    pointer-events: none;
+}
+.desc-toggle {
+    display: inline-block;
+    font-size: 14px;
+    color: var(--primary);
+    cursor: pointer;
+    background: none;
+    border: none;
+    padding: 4px 0;
+    margin-bottom: 16px;
+}
+.desc-toggle:hover { opacity: 0.8; }
 .detail-actions { margin-top: 16px; }
 .download-group { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
 .btn-download { padding: 12px 24px; font-size: 16px; }

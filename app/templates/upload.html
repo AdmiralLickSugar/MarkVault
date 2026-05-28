@@ -3,7 +3,7 @@
 <div class="form-container">
     <a href="/" class="back-link">&larr; 返回列表</a>
     <h1 class="form-title">上传软件包</h1>
-    <p class="form-subtitle">填写应用名称，系统将自动识别平台、分类并尝试提取图标和简介</p>
+    <p class="form-subtitle">程序将自动识别应用名称并获取图标，填写名称可加速识别（选填）</p>
 
     <div class="batch-toggle-bar">
         <button type="button" id="batchToggle" class="btn btn-secondary btn-sm" onclick="toggleBatchMode()">
@@ -16,24 +16,6 @@
     <!-- ===== Single-file mode ===== -->
     <div id="singleMode">
         <form method="post" enctype="multipart/form-data" class="upload-form" id="singleForm" onsubmit="return handleSingleUpload(this)">
-            <div class="form-group">
-                <label for="name">应用名称 <span class="required">*</span></label>
-                <div class="autocomplete-wrapper">
-                    <input type="text" id="name" name="name" class="form-input" placeholder="例如：Visual Studio Code"
-                           autocomplete="off" oninput="handleNameInput(this.value)" onfocus="handleNameInput(this.value)">
-                    <div class="autocomplete-dropdown" id="nameSuggestions"></div>
-                </div>
-                <span class="form-hint">必填，输入时会自动提示已上传过的应用</span>
-            </div>
-            <div class="form-group">
-                <label for="version">版本号</label>
-                <input type="text" id="version" name="version" class="form-input" placeholder="例如：2.1.0（留空则标记为 unknown）">
-            </div>
-            <div class="form-group">
-                <label for="description">应用简介</label>
-                <textarea id="description" name="description" class="form-textarea" rows="3" placeholder="留空则自动从网络获取简介"></textarea>
-                <span class="form-hint">可选，留空将自动获取</span>
-            </div>
             <div class="form-group">
                 <label for="file">选择文件 <span class="required">*</span></label>
                 <div class="file-upload-area" id="fileUploadArea">
@@ -49,6 +31,23 @@
                         <span id="fileSize"></span>
                     </div>
                 </div>
+            </div>
+            <div class="form-group">
+                <label for="name">应用名称</label>
+                <div class="autocomplete-wrapper">
+                    <input type="text" id="name" name="name" class="form-input" placeholder="例如：Visual Studio Code"
+                           autocomplete="off" oninput="handleNameInput(this.value)" onfocus="handleNameInput(this.value)">
+                    <div class="autocomplete-dropdown" id="nameSuggestions"></div>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="version">版本号</label>
+                <input type="text" id="version" name="version" class="form-input" placeholder="例如：2.1.0">
+            </div>
+            <div class="form-group">
+                <label for="description">应用简介</label>
+                <textarea id="description" name="description" class="form-textarea" rows="3" placeholder="留空则自动从网络获取简介"></textarea>
+                <span class="form-hint">可选，留空将自动获取</span>
             </div>
             <div class="upload-progress" id="uploadProgress" style="display:none;">
                 <div class="progress-bar-track">
@@ -128,13 +127,38 @@ function addFileToApp(appIndex) {
     var input = document.getElementById('fileInput_' + appIndex);
     if (!input || !input.files || input.files.length === 0) return;
     var app = batchApps[appIndex];
+
+    // Collect filenames already in the batch
+    var seen = [];
+    for (var i = 0; i < batchApps.length; i++) {
+        for (var j = 0; j < batchApps[i].files.length; j++) {
+            seen.push(batchApps[i].files[j].file.name);
+        }
+    }
+
+    var addedCount = 0;
+    var dupCount = 0;
     for (var i = 0; i < input.files.length; i++) {
         var f = input.files[i];
+        if (seen.indexOf(f.name) >= 0) {
+            dupCount++;
+            continue;
+        }
         var ext = f.name.split('.').pop();
         app.files.push({file: f, platform: getPlatformClass(ext), version: ''});
+        seen.push(f.name);
+        addedCount++;
     }
     input.value = '';
-    renderBatchApps();
+    if (addedCount > 0 || dupCount === 0) {
+        renderBatchApps();
+    }
+    if (dupCount > 0) {
+        document.getElementById('batchError').textContent = dupCount + ' 个文件已存在，已跳过';
+        document.getElementById('batchError').style.display = 'block';
+    } else {
+        document.getElementById('batchError').style.display = 'none';
+    }
 }
 
 function removeFileFromApp(appIndex, fileIndex) {
@@ -167,19 +191,7 @@ function renderBatchApps() {
         }
         html += '</div>';
 
-        // App name
-        html += '<div class="form-group">';
-        html += '<label>应用名称 <span class="required">*</span></label>';
-        html += '<input type="text" class="form-input batch-app-name" placeholder="例如：Visual Studio Code" value="' + escHtml(app.name) + '" oninput="updateAppName(' + i + ', this.value)">';
-        html += '</div>';
-
-        // App description (optional)
-        html += '<div class="form-group">';
-        html += '<label>应用简介（可选）</label>';
-        html += '<textarea class="form-textarea" rows="2" placeholder="留空自动获取" oninput="updateAppDesc(' + i + ', this.value)">' + escHtml(app.desc) + '</textarea>';
-        html += '</div>';
-
-        // File list for this app
+        // File list for this app (put files first — most important)
         html += '<div class="batch-files-section">';
         html += '<label>版本文件</label>';
         if (app.files.length > 0) {
@@ -205,6 +217,19 @@ function renderBatchApps() {
         html += '</div>';
 
         html += '</div>'; // batch-files-section
+
+        // App name (after files — optional, auto-detected)
+        html += '<div class="form-group">';
+        html += '<label>应用名称</label>';
+        html += '<input type="text" class="form-input batch-app-name" placeholder="例如：Visual Studio Code" value="' + escHtml(app.name) + '" oninput="updateAppName(' + i + ', this.value)">';
+        html += '</div>';
+
+        // App description (optional)
+        html += '<div class="form-group">';
+        html += '<label>应用简介（可选）</label>';
+        html += '<textarea class="form-textarea" rows="2" placeholder="留空自动获取" oninput="updateAppDesc(' + i + ', this.value)">' + escHtml(app.desc) + '</textarea>';
+        html += '</div>';
+
         html += '</div>'; // batch-app-card
     }
     document.getElementById('batchAppList').innerHTML = html;
@@ -235,13 +260,8 @@ function updateBatchSubmitBtn() {
 function handleBatchUpload() {
     // Validate
     for (var i = 0; i < batchApps.length; i++) {
-        if (!batchApps[i].name.trim()) {
-            document.getElementById('batchError').textContent = '请为应用 ' + (i+1) + ' 填写名称';
-            document.getElementById('batchError').style.display = 'block';
-            return;
-        }
         if (batchApps[i].files.length === 0) {
-            document.getElementById('batchError').textContent = '应用「' + batchApps[i].name + '」没有添加文件';
+            document.getElementById('batchError').textContent = '应用 ' + (i+1) + ' 没有添加文件';
             document.getElementById('batchError').style.display = 'block';
             return;
         }
@@ -331,7 +351,12 @@ function handleBatchUpload() {
                     statusEl.className = 'bp-status failed';
                 }
             } else {
-                statusEl.textContent = '失败 (' + xhr.status + ')';
+                var errMsg = '失败 (' + xhr.status + ')';
+                try {
+                    var err = JSON.parse(xhr.responseText);
+                    if (err.error) errMsg = err.error;
+                } catch(e) {}
+                statusEl.textContent = errMsg;
                 statusEl.className = 'bp-status failed';
             }
             uploadNext(index + 1);
@@ -419,12 +444,33 @@ function handleSingleUpload(form) {
 
 function updateFileLabel(input) {
     var file = input.files[0];
-    if (file) {
-        document.getElementById('fileHint').style.display = 'none';
-        document.getElementById('fileSelected').style.display = 'flex';
-        document.getElementById('fileName').textContent = file.name;
-        document.getElementById('fileSize').textContent = formatSize(file.size);
-    }
+    if (!file) return;
+    // Check duplicate with server before accepting the file
+    fetch('/upload/check?filename=' + encodeURIComponent(file.name))
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            if (data.duplicate) {
+                input.value = '';
+                document.getElementById('fileHint').style.display = 'flex';
+                document.getElementById('fileSelected').style.display = 'none';
+                var errEl = document.getElementById('uploadError');
+                errEl.textContent = data.message;
+                errEl.style.display = 'block';
+            } else {
+                document.getElementById('uploadError').style.display = 'none';
+                document.getElementById('fileHint').style.display = 'none';
+                document.getElementById('fileSelected').style.display = 'flex';
+                document.getElementById('fileName').textContent = file.name;
+                document.getElementById('fileSize').textContent = formatSize(file.size);
+            }
+        })
+        .catch(function() {
+            // Network error — allow the file, server will catch duplicates on submit
+            document.getElementById('fileHint').style.display = 'none';
+            document.getElementById('fileSelected').style.display = 'flex';
+            document.getElementById('fileName').textContent = file.name;
+            document.getElementById('fileSize').textContent = formatSize(file.size);
+        });
 }
 
 function formatSize(bytes) {

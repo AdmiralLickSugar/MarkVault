@@ -21,7 +21,8 @@
                 <span class="badge badge-category">{{ app.category }}</span>
             </div>
             {% if app.description %}
-            <p class="detail-desc">{{ app.description }}</p>
+            <div class="detail-desc desc-collapsed" id="detailDesc">{{ app.description }}</div>
+            <button class="desc-toggle" id="descToggle" style="display:none;" onclick="toggleDesc()">展开全文 ↓</button>
             {% endif %}
 
             <div class="detail-actions">
@@ -109,6 +110,32 @@ function switchPlatformTab(idx) {
     if (tabs[idx]) tabs[idx].classList.add('active');
     var panel = document.getElementById('vp-panel-' + idx);
     if (panel) panel.classList.add('active');
+}
+
+// Description expand/collapse
+(function() {
+    var desc = document.getElementById('detailDesc');
+    var toggle = document.getElementById('descToggle');
+    if (!desc || !toggle) return;
+    // Show toggle only if description is tall enough
+    if (desc.scrollHeight > 280) {
+        toggle.style.display = 'inline-block';
+    } else {
+        desc.classList.remove('desc-collapsed');
+    }
+})();
+
+function toggleDesc() {
+    var desc = document.getElementById('detailDesc');
+    var toggle = document.getElementById('descToggle');
+    var collapsed = desc.classList.contains('desc-collapsed');
+    if (collapsed) {
+        desc.classList.remove('desc-collapsed');
+        toggle.textContent = '收起 ↑';
+    } else {
+        desc.classList.add('desc-collapsed');
+        toggle.textContent = '展开全文 ↓';
+    }
 }
 </script>
 {% endblock %}

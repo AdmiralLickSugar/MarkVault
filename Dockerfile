@@ -1,11 +1,9 @@
-FROM python:3.12-slim
+FROM python:3.12-alpine
 
 WORKDIR /app
 
-# Install icoutils for EXE icon extraction (wrestool)
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends icoutils \
-    && rm -rf /var/lib/apt/lists/*
+# Install icoutils for EXE icon extraction (wrestool), p7zip for DMG parsing
+RUN apk add --no-cache icoutils p7zip
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -15,7 +13,6 @@ COPY app/ ./app/
 RUN mkdir -p /data/uploads
 
 VOLUME ["/data"]
-
 EXPOSE 8000
 
 ENV DATA_DIR=/data

@@ -1,15 +1,16 @@
 import os
 import re
 import uuid
-from fastapi import APIRouter, Request, Form, Depends, UploadFile, File, Query
+from fastapi import APIRouter, BackgroundTasks, Request, Form, Depends, UploadFile, File, Query
 from fastapi.responses import RedirectResponse, FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
-from ..database import get_db
+from ..database import get_db, SessionLocal
 from ..models import App, AppVersion, User
 from ..services.classifier import classify_platform, classify_category
-from ..services.scraper import scrape_app_info, generate_letter_icon, scrape_icon_url
+from ..services.scraper import scrape_app_info, generate_letter_icon, scrape_icon_url, find_canonical_name
 from ..services.icon_extractor import extract_icon
+from ..services.app_identifier import identify_app
 from ..config import Config
 from . import templates, require_login, get_current_user, flash, get_flashes
 
@@ -28,6 +29,112 @@ def _parse_version(ver_str: str) -> tuple:
             m = re.match(r"(\d+)", p)
             parts.append(int(m.group(1)) if m else 0)
     return tuple(parts)
+
+
+def _normalize_name(name: str) -> str:
+    """Strip common installer/launcher suffixes from auto-identified names."""
+    name = name.strip()
+    name = re.sub(r'\s+(Setup|Installer|安装程序|Launcher)\s*$', '', name, flags=re.IGNORECASE)
+    name = re.sub(r'\s*\((x86|x64|arm64|ia64|32-bit|64-bit)\)\s*$', '', name, flags=re.IGNORECASE)
+    return name.strip()
+
+
+async def _background_scrape(app_id: int, app_name: str, platform: str, user_description: str):
+    """Run expensive scraping in background after upload response is sent."""
+    db = SessionLocal()
+    try:
+        app = db.query(App).filter(App.id == app_id).first()
+        if not app:
+            return
+
+        # Try to find a canonical name (e.g. "QQMusic" → "QQ音乐") and merge/rename
+        canonical = await find_canonical_name(app_name)
+        if canonical and canonical != app.name:
+            # Strip iTunes tagline suffix ("QQ音乐 - 听我想听" → "QQ音乐")
+            canonical_clean = re.sub(r"\s+[-–—]\s+.+$", "", canonical).strip()
+            if not canonical_clean:
+                canonical_clean = canonical
+
+            merged = False
+            for existing in db.query(App).all():
+                if existing.id == app.id:
+                    continue
+                en = existing.name.strip()
+                cn = canonical_clean
+                if en == cn or en in cn or cn in en:
+                    # Merge current app into existing (prefer existing's icon/description)
+                    for v in app.versions:
+                        v.app_id = existing.id
+                    all_platforms = set()
+                    for v in existing.versions:
+                        vp = classify_platform(v.file_name)
+                        if vp:
+                            all_platforms.add(vp)
+                    existing.platform = ",".join(sorted(all_platforms)) if all_platforms else existing.platform
+                    # Commit FK changes first so cascade="all, delete-orphan"
+                    # doesn't delete the versions we just moved
+                    db.commit()
+                    db.delete(app)
+                    db.commit()
+                    db.refresh(existing)
+                    app = existing
+                    # Don't overwrite existing description with this app's user input
+                    user_description = ""
+                    merged = True
+                    break
+
+            if not merged:
+                # Only rename if the canonical name is better:
+                # longer, or contains CJK when the original doesn't
+                old_has_cjk = bool(re.search(r"[一-鿿]", app.name))
+                new_has_cjk = bool(re.search(r"[一-鿿]", canonical_clean))
+                if len(canonical_clean) > len(app.name) or (new_has_cjk and not old_has_cjk):
+                    app.name = canonical_clean
+                    db.commit()
+                    db.refresh(app)
+
+        # Scrape icon (priority: iTunes → Wikidata → binary extract)
+        real_icon = await scrape_icon_url(app.name)
+        if real_icon:
+            current_rank = _icon_rank(app.icon_path)
+            new_rank = _icon_rank(real_icon)
+            if new_rank > current_rank:
+                app.icon_path = real_icon
+
+        # If still no good icon, try binary extraction
+        if not _icon_rank(app.icon_path) >= 3:
+            for v in app.versions:
+                if os.path.exists(v.file_path):
+                    extracted = extract_icon(v.file_path)
+                    if extracted:
+                        new_path = f"/static/icons/{os.path.basename(extracted)}"
+                        if _icon_rank(new_path) > _icon_rank(app.icon_path):
+                            app.icon_path = new_path
+                        break
+
+        # Scrape description if not provided by user
+        if not user_description.strip():
+            desc = await scrape_app_info(app.name, platform)
+            if desc:
+                app.description = desc
+
+        db.commit()
+    except Exception:
+        db.rollback()
+    finally:
+        db.close()
+
+
+def _icon_rank(p: str) -> int:
+    if not p:
+        return 0
+    if "mzstatic" in p or "itunes" in p:
+        return 4
+    if p.startswith("http"):
+        return 3
+    if p.endswith(".svg"):
+        return 1
+    return 2
 
 
 @router.get("/")
@@ -169,11 +276,26 @@ async def upload_page(request: Request, db: Session = Depends(get_db)):
     )
 
 
+@router.get("/upload/check")
+async def check_duplicate(
+    filename: str = Query(default=""),
+    db: Session = Depends(get_db),
+):
+    """Check if a filename already exists — called before upload to avoid wasting bandwidth."""
+    if not filename:
+        return JSONResponse({"duplicate": False})
+    exists = db.query(AppVersion).filter(AppVersion.file_name == filename).first()
+    if exists:
+        return JSONResponse({"duplicate": True, "message": f"软件包「{filename}」已存在，请勿重复上传"})
+    return JSONResponse({"duplicate": False})
+
+
 @router.post("/upload")
 async def upload(
     request: Request,
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    name: str = Form(...),
+    name: str = Form(default=""),
     version: str = Form(default=""),
     description: str = Form(default=""),
     db: Session = Depends(get_db),
@@ -184,19 +306,19 @@ async def upload(
 
     is_ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest"
 
-    if not name.strip():
+    # Check duplicate filename before saving
+    existing_version = db.query(AppVersion).filter(AppVersion.file_name == file.filename).first()
+    if existing_version:
+        msg = f"软件包「{file.filename}」已存在，请勿重复上传"
         if is_ajax:
-            return JSONResponse({"error": "应用名称不能为空"}, status_code=400)
+            return JSONResponse({"error": msg}, status_code=409)
         return templates.TemplateResponse(
             "upload.html",
-            {"request": request, "user": user, "error": "应用名称不能为空"},
-            status_code=400,
+            {"request": request, "user": user, "error": msg},
+            status_code=409,
         )
 
-    platform = classify_platform(file.filename)
-    category = classify_category(name.strip())
-
-    # Step 1: Save file first so we can extract icon from it
+    # Step 1: Save file first
     app_dir = os.path.join(Config.UPLOAD_DIR, "tmp")
     os.makedirs(app_dir, exist_ok=True)
     tmp_path = os.path.join(app_dir, f"{uuid.uuid4().hex}_{file.filename}")
@@ -204,34 +326,85 @@ async def upload(
     with open(tmp_path, "wb") as f:
         f.write(content)
 
-    # Step 2: Try web scraping first (best chance for real icon)
-    icon_path = None
-    real_icon = await scrape_icon_url(name.strip())
-    if real_icon:
-        icon_path = real_icon
+    platform = classify_platform(file.filename)
+    ext = os.path.splitext(file.filename)[1].lower()
 
-    # Step 3: Try to extract embedded icon from binary
-    if not icon_path:
-        extracted = extract_icon(tmp_path)
-        if extracted:
-            icon_path = f"/static/icons/{os.path.basename(extracted)}"
+    # Step 2: Determine app name and version - auto-identify from binary or use user input
+    auto_version = ""
+    if not name.strip():
+        info = identify_app(tmp_path)
+        if info.get("name"):
+            name = _normalize_name(info["name"])
+            auto_version = info.get("version", "").strip()
+        elif ext in (".dmg", ".appimage"):
+            # DMG/AppImage can't be auto-identified, fall back to filename hint
+            hint = os.path.splitext(file.filename)[0]
+            hint = re.sub(r"[-_ ]*v?\d+[.\d]*.*$", "", hint).strip()
+            if not hint or len(hint) < 2:
+                label = {"dmg": "DMG", "appimage": "AppImage"}.get(ext.lstrip("."), ext)
+                if is_ajax:
+                    return JSONResponse(
+                        {"error": f"{label} 文件无法自动识别应用名称，请手动填写"},
+                        status_code=400,
+                    )
+                return templates.TemplateResponse(
+                    "upload.html",
+                    {
+                        "request": request,
+                        "user": user,
+                        "error": f"{label} 文件无法自动识别应用名称，请手动填写应用名称。",
+                    },
+                    status_code=400,
+                )
+            name = hint
+    else:
+        # User provided name, still try to extract version from binary
+        info = identify_app(tmp_path)
+        if info.get("version"):
+            auto_version = info["version"].strip()
 
-    # Step 4: Fall back to letter avatar
-    if not icon_path:
-        icon_path = generate_letter_icon(name.strip(), platform)
+    if not name.strip():
+        if is_ajax:
+            return JSONResponse(
+                {"error": "无法自动识别应用名称，请手动填写"}, status_code=400
+            )
+        return templates.TemplateResponse(
+            "upload.html",
+            {
+                "request": request,
+                "user": user,
+                "error": "无法自动识别应用名称，请手动填写。",
+            },
+            status_code=400,
+        )
 
-    # Scrape description if not provided
-    if not description.strip():
-        description = await scrape_app_info(name.strip(), platform)
+    # Auto-fill version if not provided by user
+    if not version.strip() and auto_version:
+        version = auto_version
 
-    # File content already read, size is known
+    category = classify_category(name)
     file_size = len(content)
 
-    # Check if app with same name already exists
-    app = db.query(App).filter(App.name == name.strip()).first()
+    # Step 3: Generate letter avatar immediately (scraping happens in background)
+    icon_path = generate_letter_icon(name, platform)
+
+    # Step 4: Create or merge app (same app from different platforms may have slightly different names)
+    app = db.query(App).filter(App.name == name).first()
+    if not app:
+        # Check for similar-named existing app (one name contains the other)
+        for existing in db.query(App).all():
+            en = existing.name.strip()
+            nn = name.strip()
+            if en != nn and (en in nn or nn in en):
+                app = existing
+                # Prefer the longer, more descriptive name
+                if len(nn) > len(en):
+                    app.name = nn
+                break
+
     if not app:
         app = App(
-            name=name.strip(),
+            name=name,
             description=description or "",
             icon_path=icon_path,
             platform=platform,
@@ -242,25 +415,13 @@ async def upload(
         db.commit()
         db.refresh(app)
     else:
-        # Existing app: fill description if was empty
         if not app.description and description:
             app.description = description
-        # Update icon if new one has higher priority:
-        # web-scraped (http) > extracted binary > letter avatar (.svg)
-        def _icon_rank(p: str) -> int:
-            if not p:
-                return 0
-            if p.startswith("http"):
-                return 3
-            if p.endswith(".svg"):
-                return 1
-            return 2
-
         if _icon_rank(icon_path) > _icon_rank(app.icon_path):
             app.icon_path = icon_path
         db.commit()
 
-    # Move the uploaded file from tmp to final location
+    # Step 5: Move file to final location
     ver_str = version.strip() or "unknown"
     final_dir = os.path.join(Config.UPLOAD_DIR, str(app.id))
     os.makedirs(final_dir, exist_ok=True)
@@ -279,11 +440,9 @@ async def upload(
     )
     db.add(app_version)
 
-    # Update app's updated_at, description, and recompute platforms from versions
     if description:
         app.description = description
     db.commit()
-    # Refresh to get latest versions, then recompute platform list
     db.refresh(app)
     all_platforms = set()
     for v in app.versions:
@@ -293,9 +452,12 @@ async def upload(
     app.platform = ",".join(sorted(all_platforms)) if all_platforms else platform
     db.commit()
 
+    # Step 6: Schedule background scraping (iTunes icon + Wikipedia description)
+    background_tasks.add_task(_background_scrape, app.id, name, platform, description)
+
     if is_ajax:
         return JSONResponse({"redirect": f"/app/{app.id}"})
-    flash(request, "上传成功！若简介未自动刮削，管理员可在管理后台编辑。", "success")
+    flash(request, f"上传成功！已自动识别为「{name}」", "success")
     return RedirectResponse(f"/app/{app.id}", status_code=302)
 
 
